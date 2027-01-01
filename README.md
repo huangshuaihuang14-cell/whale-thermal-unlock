@@ -16,7 +16,7 @@
 ## 依赖
 
 - KernelSU 或其分支（SukiSU 等）
-- **NoMount (nomount) 元模块**：本模块的挂载由 nomount 的 44 条 VFS 重定向规则实现。需先安装 nomount 并用 `nm rule add /odm/etc/thermal-<name>.conf <module路径>/odm/etc/thermal-<name>.conf` 逐条添加（安装后首次重启由安装脚本自动完成）。
+- **NoMount (nomount) 元模块**：需先安装。本模块的挂载由 nomount 的 44 条 VFS 重定向规则实现，规则由本模块的 service.sh 开机自动注册，无需手动添加。
 
 ## 工作原理
 
@@ -27,7 +27,7 @@
 
 ## 安装
 
-KernelSU 刷入 zip 即可。装完重启，然后在 nomount 里确认 44 条 thermal 规则已生成。
+KernelSU 刷入 zip 即可，**开箱即用**：service.sh 会在开机时自动注册全部 44 条 NoMount 规则（幂等，重复执行安全），并按当前档位填充运行态配置。装完重启一次即生效。
 
 ## 使用
 

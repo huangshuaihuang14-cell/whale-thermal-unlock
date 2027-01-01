@@ -1,6 +1,6 @@
 id=whale_thermal_unlock
 name=温控档位
-version=2.1.0
-versionCode=21
+version=2.1.1
+versionCode=22
 author=本鱼
 description=当前档位：3 性能 · 四档温控（官方/均衡/性能/终极）· WebUI 点选切换 · NoMount 无损重定向
