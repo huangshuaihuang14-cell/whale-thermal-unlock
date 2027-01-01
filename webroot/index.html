@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>温控档位</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:system-ui,-apple-system,miui,sans-serif;background:#11131c;color:#e6e8f0;padding:18px 16px 28px;min-height:100vh}
+h1{font-size:19px;font-weight:600;text-align:center;letter-spacing:.5px}
+.sub{text-align:center;font-size:11px;color:#5b6070;margin-top:4px}
+.now{margin:18px 0 16px;border-radius:18px;padding:18px 20px;background:linear-gradient(135deg,#1e2a4a,#161a2b);border:1px solid #2a3454}
+.now .lbl{font-size:11px;color:#7f8aa8;letter-spacing:1.5px}
+.now .val{font-size:26px;font-weight:700;margin-top:6px;display:flex;align-items:center;gap:10px}
+.now .val .dot{width:10px;height:10px;border-radius:50%;background:#4ade80;box-shadow:0 0 10px #4ade80;flex:none}
+.now .desc{font-size:12px;color:#8a93ab;margin-top:8px;line-height:1.6}
+.cards{display:flex;flex-direction:column;gap:12px}
+.card{position:relative;border-radius:16px;padding:16px 18px;background:#181c28;border:1.5px solid #242a3a;transition:.2s;cursor:pointer;overflow:hidden}
+.card:active{transform:scale(.985)}
+.card.sel{border-color:#4d7cff;background:#1a2338}
+.card.cur{border-color:#2f7a4d}
+.card.cur.sel{border-color:#4d7cff}
+.card h2{font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card h2 .num{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;font-size:11px;background:#252b3d;color:#9aa4bd;flex:none}
+.card.sel h2 .num{background:#4d7cff;color:#fff}
+.card p{font-size:12px;color:#7f8798;margin-top:6px;line-height:1.6;padding-left:28px}
+.card .badge{position:absolute;top:14px;right:16px;font-size:10px;padding:3px 8px;border-radius:20px;background:#1f3a2a;color:#6ee7a0;border:1px solid #2f6b4a}
+.card .badge.off{background:#1d2233;color:#6b7387;border-color:#2a3044}
+.bar{margin-top:20px;display:flex;gap:10px}
+.btn{flex:1;padding:15px;border:none;border-radius:14px;font-size:15px;font-weight:600;background:#4d7cff;color:#fff;transition:.2s}
+.btn:disabled{background:#232838;color:#555c70}
+.btn.ghost{flex:0 0 92px;background:#1d2233;color:#8a93ab}
+#msg{margin-top:14px;font-size:12px;color:#8a93ab;text-align:center;min-height:18px;line-height:1.6}
+.foot{margin-top:22px;font-size:11px;color:#4d5364;line-height:1.9;border-top:1px solid #1e2330;padding-top:14px}
+.foot b{color:#6b7387;font-weight:600}
+</style>
+</head>
+<body>
+<h1>温控档位</h1>
+<div class="sub">whale_thermal_unlock · v2.1</div>
+
+<div class="now" id="nowBox">
+  <div class="lbl">当前生效档位</div>
+  <div class="val"><span class="dot" id="dot"></span><span id="nowName">读取中…</span></div>
+  <div class="desc" id="nowDesc"></div>
+</div>
+
+<div class="cards" id="cards"></div>
+
+<div class="bar">
+  <button class="btn" id="applyBtn" disabled>应用档位</button>
+  <button class="btn ghost" id="reloadBtn">刷新</button>
+</div>
+<div id="msg"></div>
+
+<div class="foot">
+  <b>说明</b><br>
+  切换会立刻改写 /odm/etc 下的 44 个温控配置（nomount 路径重定向，不动原分区），<br>然后自动热重启 mi_thermald 让新档位<b>立即生效</b>，不用重启手机。<br>
+  <b>官方默认</b> 就是小米原厂配置，等于关掉解锁。
+</div>
+
+<script>
+const M = "/data/adb/modules/whale_thermal_unlock";
+const PROFILES = [
+  {id:"official",   num:"1", name:"官方默认", desc:"小米原厂温控，37°C 起逐档压制。保守，也最稳。",        short:"小米原厂温控，最保守"},
+  {id:"balanced",   num:"2", name:"均衡",     desc:"45°C 以下满频 / 47°C 降一档 / 50°C 以上大幅限制",     short:"45 满频 · 47 降一档 · 50+ 限制"},
+  {id:"performance",num:"3", name:"性能",     desc:"45°C 以下满频 / 47°C 轻微 / 50°C 以上中度限制",       short:"45 满频 · 47 轻微 · 50+ 中度"},
+  {id:"extreme",    num:"4", name:"终极",     desc:"50°C 以下完全不限 / 50–52°C 轻微 / 55°C 以上大限制", short:"50 满频 · 52 轻微 · 55+ 大限"},
+];
+
+let current = null;
+let selected = null;
+
+function exec(cmd){
+  return new Promise((resolve) => {
+    const cb = "_whale_cb_" + Date.now() + "_" + Math.floor(Math.random()*1e6);
+    window[cb] = (errno, stdout, stderr) => {
+      delete window[cb];
+      resolve({errno, stdout: stdout || "", stderr: stderr || ""});
+    };
+    try {
+      if (typeof ksu !== "undefined" && ksu.exec) {
+        ksu.exec(cmd, "{}", cb);
+      } else {
+        delete window[cb];
+        resolve({errno: 127, stdout: "", stderr: "no ksu bridge"});
+      }
+    } catch (e) {
+      delete window[cb];
+      resolve({errno: 126, stdout: "", stderr: String(e)});
+    }
+  });
+}
+
+function P(id){ return PROFILES.find(p => p.id === id); }
+
+function render(){
+  const box = document.getElementById("cards");
+  box.innerHTML = "";
+  PROFILES.forEach(p => {
+    const d = document.createElement("div");
+    d.className = "card" + (p.id === selected ? " sel" : "") + (p.id === current ? " cur" : "");
+    d.innerHTML =
+      '<h2><span class="num">' + p.num + '</span>' + p.name + '</h2>' +
+      '<p>' + p.desc + '</p>' +
+      (p.id === current ? '<span class="badge">当前</span>' : '');
+    d.onclick = () => { selected = p.id; render(); syncBtn(); };
+    box.appendChild(d);
+  });
+  const cur = P(current);
+  document.getElementById("nowName").textContent = cur ? cur.name : (current || "未知");
+  document.getElementById("nowDesc").textContent = cur ? cur.short : "读不到当前档位";
+  document.getElementById("dot").style.background = cur ? "#4ade80" : "#f87171";
+  document.getElementById("dot").style.boxShadow = cur ? "0 0 10px #4ade80" : "none";
+}
+
+function syncBtn(){
+  const btn = document.getElementById("applyBtn");
+  btn.disabled = !selected || selected === current;
+  if (selected === current) document.getElementById("msg").textContent = "这个已经是当前档位了";
+  else if (selected) document.getElementById("msg").textContent = "已选「" + P(selected).name + "」，点应用";
+}
+
+async function loadCurrent(){
+  const r = await exec("cat " + M + "/current_profile 2>/dev/null");
+  current = (r.stdout || "").trim() || null;
+  if (current && !P(current)) current = null;
+  if (!selected) selected = current;
+  render();
+  syncBtn();
+}
+
+document.getElementById("reloadBtn").onclick = async () => {
+  document.getElementById("msg").textContent = "读取中…";
+  await loadCurrent();
+  document.getElementById("msg").textContent = "已刷新";
+};
+
+document.getElementById("applyBtn").onclick = async () => {
+  if (!selected) return;
+  const btn = document.getElementById("applyBtn");
+  btn.disabled = true;
+  document.getElementById("msg").textContent = "正在写入…";
+  const r = await exec("sh " + M + "/switch.sh " + selected + " 2>&1");
+  const out = (r.stdout + r.stderr).trim();
+  if (out.indexOf("OK") === 0) {
+    current = selected;
+    document.getElementById("msg").textContent = "已切到「" + P(selected).name + "」— 已热加载生效";
+    render(); syncBtn();
+  } else {
+    document.getElementById("msg").textContent = "失败：" + (out || "无输出");
+    btn.disabled = false;
+  }
+};
+
+loadCurrent();
+</script>
+</body>
+</html>
